@@ -1,0 +1,20 @@
+[package]
+name = "laravel-omega-vite"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Vite asset tags for server-rendered HTML, from the dev server or the build manifest"
+license = "MIT"
+repository = "https://github.com/laravel/omega-vite"
+keywords = ["vite", "assets", "html"]
+categories = ["web-programming"]
+
+# Code writes `use vite::…`, whatever the package is called.
+[lib]
+name = "vite"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
