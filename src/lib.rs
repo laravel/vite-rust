@@ -48,8 +48,9 @@ static MANIFESTS: LazyLock<RwLock<HashMap<PathBuf, Loaded>>> = LazyLock::new(RwL
 ///
 /// While the Vite dev server is running it writes its URL to a "hot" file
 /// (`public/hot` by default), and tags point at the dev server. Otherwise
-/// they are resolved from the build manifest
-/// (`public/build/.vite/manifest.json`).
+/// they are resolved from the build manifest: Vite's own,
+/// `public/build/.vite/manifest.json`, or `public/build/manifest.json`, where
+/// `laravel-vite-plugin` puts it.
 #[derive(Debug, Clone)]
 pub struct Vite {
     public_dir: PathBuf,
@@ -116,12 +117,22 @@ impl Vite {
         &self.hot_file
     }
 
-    /// The path of the build manifest.
+    /// The path of the build manifest: Vite's own place for it, unless
+    /// there's none there but one where `laravel-vite-plugin` puts it.
     pub fn manifest_path(&self) -> PathBuf {
-        self.public_dir
-            .join(&self.build_dir)
-            .join(".vite")
-            .join("manifest.json")
+        let [vite, plugin] = self.manifest_paths();
+
+        if !vite.exists() && plugin.exists() {
+            plugin
+        } else {
+            vite
+        }
+    }
+
+    fn manifest_paths(&self) -> [PathBuf; 2] {
+        let build = self.public_dir.join(&self.build_dir);
+
+        [build.join(".vite").join("manifest.json"), build.join("manifest.json")]
     }
 
     /// The dev server URL, when it is running.
@@ -258,18 +269,21 @@ window.__vite_plugin_react_preamble_installed__ = true
 
     /// The manifest, from the cache unless it's watched and its file changed.
     fn load(&self) -> Result<Loaded, ManifestError> {
-        let path = self.manifest_path();
+        // Unwatched, a manifest read once is used from then on, wherever
+        // it was, without looking at the filesystem again.
+        if !self.watch {
+            let manifests = MANIFESTS.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(loaded) = self.manifest_paths().iter().find_map(|path| manifests.get(path)) {
+                return Ok(loaded.clone());
+            }
+        }
 
+        let path = self.manifest_path();
         let cached = MANIFESTS
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&path)
             .cloned();
-        if !self.watch
-            && let Some(loaded) = cached
-        {
-            return Ok(loaded);
-        }
 
         let modified = std::fs::metadata(&path)?.modified()?;
         if let Some(loaded) = cached.filter(|loaded| loaded.modified == modified) {
@@ -398,6 +412,24 @@ mod tests {
 
         assert!(tags(&vite).contains("assets/app-1.js"));
         assert_eq!(vite.manifest_hash(), version);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn manifests_are_found_where_laravel_vite_plugin_writes_them() {
+        let dir = std::env::temp_dir().join(format!("vite-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("build")).unwrap();
+        std::fs::write(
+            dir.join("build/manifest.json"),
+            r#"{"resources/js/app.tsx": {"file": "assets/app-plugin.js"}}"#,
+        )
+        .unwrap();
+
+        for watch in [true, false] {
+            let vite = Vite::with_public_dir(&dir).watch(watch);
+            assert_eq!(vite.manifest_path(), dir.join("build/manifest.json"));
+            assert!(tags(&vite).contains("assets/app-plugin.js"), "watch: {watch}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
