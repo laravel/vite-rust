@@ -262,8 +262,10 @@ window.__vite_plugin_react_preamble_installed__ = true
             self.collect(manifest, import, visited, stylesheets, preloads);
         }
 
-        // A chunk's own styles come after its imports', as in Vite's HTML and
-        // PHP Laravel's tags, so they win the cascade over a vendor chunk's.
+        // A chunk's own styles come after its imports', at every depth, so they
+        // win the cascade over a vendor chunk's. That's the order of Vite's
+        // HTML; PHP Laravel orders nested imports pre-order, putting a chunk's
+        // styles before those of the chunks it imports.
         for css in &chunk.css {
             push_unique(stylesheets, self.asset(css));
         }
@@ -461,7 +463,11 @@ mod tests {
                     "css": ["assets/vendor.css"],
                     "imports": ["_shared.js"]
                 },
-                "_shared.js": {"file": "assets/shared.js", "imports": ["_vendor.js"]}
+                "_shared.js": {
+                    "file": "assets/shared.js",
+                    "css": ["assets/shared.css"],
+                    "imports": ["_vendor.js"]
+                }
             }"#,
         )
         .unwrap();
@@ -469,6 +475,7 @@ mod tests {
         assert_eq!(
             tags(&Vite::with_public_dir(&dir)),
             [
+                r#"<link rel="stylesheet" href="/build/assets/shared.css">"#,
                 r#"<link rel="stylesheet" href="/build/assets/vendor.css">"#,
                 r#"<link rel="stylesheet" href="/build/assets/app.css">"#,
                 r#"<link rel="modulepreload" href="/build/assets/vendor.js">"#,
