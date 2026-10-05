@@ -251,15 +251,17 @@ window.__vite_plugin_react_preamble_installed__ = true
 
         let Some(chunk) = manifest.get(key) else { return };
 
-        for css in &chunk.css {
-            push_unique(stylesheets, self.asset(css));
-        }
-
         for import in &chunk.imports {
             if let Some(imported) = manifest.get(import) {
                 push_unique(preloads, self.asset(&imported.file));
             }
             self.collect(manifest, import, visited, stylesheets, preloads);
+        }
+
+        // A chunk's own styles come after its imports', as in Vite's HTML and
+        // PHP Laravel's tags, so they win the cascade over a vendor chunk's.
+        for css in &chunk.css {
+            push_unique(stylesheets, self.asset(css));
         }
     }
 
@@ -430,6 +432,41 @@ mod tests {
             assert_eq!(vite.manifest_path(), dir.join("build/manifest.json"));
             assert!(tags(&vite).contains("assets/app-plugin.js"), "watch: {watch}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imported_stylesheets_come_before_the_entrys_own() {
+        let dir = public_dir("cascade");
+        std::fs::write(
+            dir.join("build/.vite/manifest.json"),
+            r#"{
+                "resources/js/app.tsx": {
+                    "file": "assets/app.js",
+                    "css": ["assets/app.css"],
+                    "imports": ["_vendor.js"]
+                },
+                "_vendor.js": {
+                    "file": "assets/vendor.js",
+                    "css": ["assets/vendor.css"],
+                    "imports": ["_shared.js"]
+                },
+                "_shared.js": {"file": "assets/shared.js", "imports": ["_vendor.js"]}
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            tags(&Vite::with_public_dir(&dir)),
+            [
+                r#"<link rel="stylesheet" href="/build/assets/vendor.css">"#,
+                r#"<link rel="stylesheet" href="/build/assets/app.css">"#,
+                r#"<link rel="modulepreload" href="/build/assets/vendor.js">"#,
+                r#"<link rel="modulepreload" href="/build/assets/shared.js">"#,
+                r#"<script type="module" src="/build/assets/app.js"></script>"#,
+            ]
+            .join("\n"),
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
