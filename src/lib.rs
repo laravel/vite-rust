@@ -84,9 +84,13 @@ impl Vite {
     }
 
     /// Set the build directory, relative to the public directory.
+    ///
+    /// Leading and trailing slashes are ignored, since the directory is both
+    /// a path under the public directory and a URL path from the site's
+    /// root. An empty one is the public directory itself.
     #[must_use]
     pub fn build_dir(mut self, build_dir: impl Into<String>) -> Self {
-        self.build_dir = build_dir.into();
+        self.build_dir = build_dir.into().trim_matches('/').to_owned();
         self
     }
 
@@ -266,7 +270,13 @@ window.__vite_plugin_react_preamble_installed__ = true
     }
 
     fn asset(&self, file: &str) -> String {
-        format!("/{}/{}", self.build_dir.trim_matches('/'), file)
+        // An empty build directory mustn't make `//file`, which browsers read
+        // as a protocol-relative URL on another host.
+        if self.build_dir.is_empty() {
+            format!("/{file}")
+        } else {
+            format!("/{}/{file}", self.build_dir)
+        }
     }
 
     /// The manifest, from the cache unless it's watched and its file changed.
@@ -467,6 +477,31 @@ mod tests {
             ]
             .join("\n"),
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_build_directory_ignores_surrounding_slashes() {
+        let dir = public_dir("slashes");
+        let vite = Vite::with_public_dir(&dir).build_dir("/build/");
+
+        assert_eq!(vite.manifest_path(), dir.join("build/.vite/manifest.json"));
+        assert_eq!(
+            tags(&vite),
+            r#"<script type="module" src="/build/assets/app-1.js"></script>"#
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_build_directory_may_be_the_public_directory() {
+        let dir = std::env::temp_dir().join(format!("vite-root-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".vite")).unwrap();
+        let manifest = r#"{"resources/js/app.tsx": {"file": "assets/app.js"}}"#;
+        std::fs::write(dir.join(".vite/manifest.json"), manifest).unwrap();
+        let vite = Vite::with_public_dir(&dir).build_dir("");
+
+        assert_eq!(tags(&vite), r#"<script type="module" src="/assets/app.js"></script>"#);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
