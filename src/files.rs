@@ -1,9 +1,8 @@
-//! Files checked on every render, such as Vite's hot file and the SSR bundle.
+//! Watched or process-cached access to Vite's hot file.
 //!
-//! While watched, they're checked every time, so starting the dev server or
-//! building the bundle takes effect at once. Otherwise the first answer is
-//! kept for the life of the process: in production they only change with a
-//! deploy, so checking them again is a filesystem call per render for nothing.
+//! Watched reads and existence checks reflect changes immediately. Otherwise
+//! each operation caches its first result for the life of the process,
+//! avoiding filesystem calls on subsequent renders.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
