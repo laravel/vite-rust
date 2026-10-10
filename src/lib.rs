@@ -1,5 +1,4 @@
-//! [Vite](https://vite.dev) asset tags for server-rendered HTML, as
-//! PHP Laravel's `@vite` directive renders them.
+//! [Vite](https://vite.dev) asset tags for server-rendered HTML.
 //!
 //! ```no_run
 //! use vite::Vite;
@@ -108,8 +107,7 @@ impl Vite {
     /// modified time, so starting the dev server or a new `npm run build`
     /// takes effect without a restart. Turn it off in production, where both
     /// only change with a deploy, to check each once and skip filesystem calls
-    /// on every render. Starting Vite or rebuilding then needs a restart, as
-    /// with Laravel Octane.
+    /// on every render. Starting Vite or rebuilding then needs a restart.
     #[must_use]
     pub fn watch(mut self, watch: bool) -> Self {
         self.watch = watch;
@@ -251,6 +249,7 @@ window.__vite_plugin_react_preamble_installed__ = true
         if visited.iter().any(|seen| seen == key) {
             return;
         }
+
         visited.push(key.to_owned());
 
         let Some(chunk) = manifest.get(key) else { return };
@@ -259,21 +258,18 @@ window.__vite_plugin_react_preamble_installed__ = true
             if let Some(imported) = manifest.get(import) {
                 push_unique(preloads, self.asset(&imported.file));
             }
+
             self.collect(manifest, import, visited, stylesheets, preloads);
         }
 
-        // A chunk's own styles come after its imports', at every depth, so they
-        // win the cascade over a vendor chunk's. That's the order of Vite's
-        // HTML; PHP Laravel orders nested imports pre-order, putting a chunk's
-        // styles before those of the chunks it imports.
+        // Emit imported styles first at every depth so the chunk's own styles win the cascade...
         for css in &chunk.css {
             push_unique(stylesheets, self.asset(css));
         }
     }
 
     fn asset(&self, file: &str) -> String {
-        // An empty build directory mustn't make `//file`, which browsers read
-        // as a protocol-relative URL on another host.
+        // Avoid `//file` for an empty build directory: browsers treat it as a URL on another host...
         if self.build_dir.is_empty() {
             format!("/{file}")
         } else {
@@ -283,10 +279,10 @@ window.__vite_plugin_react_preamble_installed__ = true
 
     /// The manifest, from the cache unless it's watched and its file changed.
     fn load(&self) -> Result<Loaded, ManifestError> {
-        // Unwatched, a manifest read once is used from then on, wherever
-        // it was, without looking at the filesystem again.
+        // Unwatched manifests stay cached at either supported path without further filesystem checks...
         if !self.watch {
             let manifests = MANIFESTS.read().unwrap_or_else(PoisonError::into_inner);
+
             if let Some(loaded) = self.manifest_paths().iter().find_map(|path| manifests.get(path)) {
                 return Ok(loaded.clone());
             }
@@ -315,6 +311,7 @@ window.__vite_plugin_react_preamble_installed__ = true
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path, loaded.clone());
+
         Ok(loaded)
     }
 
@@ -358,6 +355,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// the application and its build, but a stray quote mustn't end the tag.
 fn attribute(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
+
     for character in value.chars() {
         match character {
             '&' => escaped.push_str("&amp;"),
@@ -367,6 +365,7 @@ fn attribute(value: &str) -> String {
             _ => escaped.push(character),
         }
     }
+
     escaped
 }
 
