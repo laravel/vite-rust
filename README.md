@@ -1,4 +1,4 @@
-# Laravel Omega Vite
+# Laravel Rust Vite
 
 [Vite](https://vite.dev) asset tags for server-rendered HTML, with no web framework dependencies. The crate generates script, stylesheet, and module-preload tags for your entry points. It does not build assets or start the Vite dev server.
 
@@ -9,7 +9,7 @@ let vite = Vite::with_public_dir("public");
 let tags = vite.tags(["resources/css/app.css", "resources/js/app.ts"]);
 ```
 
-The Cargo package is `laravel-omega-vite`. Rust code imports it as `vite`.
+The Cargo package is `laravel-vite-rust`. Rust code imports it as `vite`.
 
 ## Development
 
@@ -37,6 +37,6 @@ With `watch(false)`, hot-file reads and existence checks keep their first result
 
 If the manifest cannot be read or parsed, `tags` logs an error and returns `<!-- Vite manifest not found -->`. If an entry is absent from the manifest, it logs a warning and omits that entry.
 
-## Laravel Omega integration
+## Laravel Rust integration
 
-Laravel Omega configures this crate through its view helpers and uses the manifest hash for default Inertia asset versioning. Applications using those helpers do not need to configure `Vite` directly. The `inertia-omega` crate has no dependency on Vite.
+Laravel Rust configures this crate through its view helpers and uses the manifest hash for default Inertia asset versioning. Applications using those helpers do not need to configure `Vite` directly. The `inertia-laravel-rust` crate has no dependency on Vite.

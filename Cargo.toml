@@ -1,11 +1,11 @@
 [package]
-name = "laravel-omega-vite"
+name = "laravel-vite-rust"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Vite asset tags for server-rendered HTML, from the dev server or the build manifest"
 license = "MIT"
-repository = "https://github.com/laravel/omega-vite"
+repository = "https://github.com/laravel/vite-rust"
 keywords = ["vite", "assets", "html"]
 categories = ["web-programming"]
 
