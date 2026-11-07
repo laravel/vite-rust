@@ -1,4 +1,4 @@
-# Laravel Rust Vite
+# Laravel for Rust Vite
 
 [Vite](https://vite.dev) asset tags for server-rendered HTML, with no web framework dependencies. The crate generates script, stylesheet, and module-preload tags for your entry points. It does not build assets or start the Vite dev server.
 
@@ -37,6 +37,6 @@ With `watch(false)`, hot-file reads and existence checks keep their first result
 
 If the manifest cannot be read or parsed, `tags` logs an error and returns `<!-- Vite manifest not found -->`. If an entry is absent from the manifest, it logs a warning and omits that entry.
 
-## Laravel Rust integration
+## Laravel for Rust integration
 
-Laravel Rust configures this crate through its view helpers and uses the manifest hash for default Inertia asset versioning. Applications using those helpers do not need to configure `Vite` directly. The `inertia-laravel-rust` crate has no dependency on Vite.
+Laravel configures this crate through its view helpers and uses the manifest hash for default Inertia asset versioning. Applications using those helpers do not need to configure `Vite` directly. The `inertia-laravel-rust` crate has no dependency on Vite.
