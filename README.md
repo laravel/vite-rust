@@ -1,4 +1,4 @@
-# Laravel for Rust Vite
+# Vite for Laravel Rust
 
 [Vite](https://vite.dev) asset tags for server-rendered HTML, with no web framework dependencies. The crate generates script, stylesheet, and module-preload tags for your entry points. It does not build assets or start the Vite dev server.
 
