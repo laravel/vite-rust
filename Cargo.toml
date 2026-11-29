@@ -6,7 +6,8 @@ rust-version = "1.99"
 description = "Vite asset tags for server-rendered HTML, from the dev server or the build manifest"
 license = "MIT"
 repository = "https://github.com/laravel/vite-rust"
-publish = ["pilot"]
+documentation = "https://docs.rs/laravel-vite-rust"
+readme = "README.md"
 keywords = ["vite", "assets", "html"]
 categories = ["web-programming"]
 
