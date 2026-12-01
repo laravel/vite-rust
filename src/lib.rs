@@ -27,6 +27,8 @@ struct Chunk {
     css: Vec<String>,
     #[serde(default)]
     imports: Vec<String>,
+    #[serde(default)]
+    integrity: String,
 }
 
 type Manifest = BTreeMap<String, Chunk>;
@@ -36,6 +38,9 @@ type Manifest = BTreeMap<String, Chunk>;
 struct Loaded {
     modified: SystemTime,
     manifest: Arc<Manifest>,
+    /// Subresource Integrity hashes by built `file` path, since a JS chunk names
+    /// its stylesheets by their built file rather than their manifest key.
+    integrity: Arc<HashMap<String, String>>,
     hash: String,
 }
 
@@ -56,6 +61,7 @@ pub struct Vite {
     build_dir: String,
     hot_file: PathBuf,
     watch: bool,
+    nonce: Option<String>,
 }
 
 impl Default for Vite {
@@ -79,6 +85,7 @@ impl Vite {
             public_dir,
             build_dir: "build".to_owned(),
             watch: true,
+            nonce: None,
         }
     }
 
@@ -111,6 +118,18 @@ impl Vite {
     #[must_use]
     pub fn watch(mut self, watch: bool) -> Self {
         self.watch = watch;
+        self
+    }
+
+    /// Set a Content Security Policy nonce included as a `nonce` attribute on
+    /// every `<script>` and `<link>` tag rendered by [`tags`](Self::tags) and
+    /// [`react_refresh`](Self::react_refresh).
+    ///
+    /// Passing an empty string leaves the attribute off.
+    #[must_use]
+    pub fn csp_nonce(mut self, nonce: impl Into<String>) -> Self {
+        let nonce = nonce.into();
+        self.nonce = (!nonce.is_empty()).then_some(nonce);
         self
     }
 
@@ -155,8 +174,11 @@ impl Vite {
             return String::new();
         };
 
+        let url = attribute(&url);
+        let extra = extra_attributes(None, self.nonce.as_deref());
+
         format!(
-            r#"<script type="module">
+            r#"<script type="module"{extra}>
 import RefreshRuntime from '{url}/@react-refresh'
 RefreshRuntime.injectIntoGlobalHook(window)
 window.$RefreshReg$ = () => {{}}
@@ -174,30 +196,36 @@ window.__vite_plugin_react_preamble_installed__ = true
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        let nonce = self.nonce.as_deref();
+
         if let Some(url) = self.hot_url() {
+            let extra = extra_attributes(None, nonce);
             let url = attribute(&url);
-            let mut tags = vec![format!(r#"<script type="module" src="{url}/@vite/client"></script>"#)];
+            let mut tags = vec![format!(
+                r#"<script type="module" src="{url}/@vite/client"{extra}></script>"#
+            )];
 
             for entry in entries {
                 let css = is_css(entry.as_ref());
                 let entry = attribute(entry.as_ref());
                 tags.push(if css {
-                    format!(r#"<link rel="stylesheet" href="{url}/{entry}">"#)
+                    format!(r#"<link rel="stylesheet" href="{url}/{entry}"{extra}>"#)
                 } else {
-                    format!(r#"<script type="module" src="{url}/{entry}"></script>"#)
+                    format!(r#"<script type="module" src="{url}/{entry}"{extra}></script>"#)
                 });
             }
 
             return tags.join("\n");
         }
 
-        let manifest = match self.load().map(|loaded| loaded.manifest) {
-            Ok(manifest) => manifest,
+        let loaded = match self.load() {
+            Ok(loaded) => loaded,
             Err(error) => {
                 tracing::error!(path = %self.manifest_path().display(), %error, "unable to read the Vite manifest; run `npm run build` or `npm run dev`");
                 return "<!-- Vite manifest not found -->".to_owned();
             }
         };
+        let manifest = &loaded.manifest;
 
         let mut stylesheets = Vec::new();
         let mut preloads = Vec::new();
@@ -211,61 +239,34 @@ window.__vite_plugin_react_preamble_installed__ = true
             };
 
             let mut visited = Vec::new();
-            self.collect(&manifest, entry, &mut visited, &mut stylesheets, &mut preloads);
+            collect(manifest, entry, &mut visited, &mut stylesheets, &mut preloads);
 
             if is_css(&chunk.file) {
-                push_unique(&mut stylesheets, self.asset(&chunk.file));
+                push_unique(&mut stylesheets, chunk.file.clone());
             } else {
-                push_unique(&mut scripts, self.asset(&chunk.file));
+                push_unique(&mut scripts, chunk.file.clone());
             }
         }
 
         stylesheets
             .iter()
-            .map(|href| format!(r#"<link rel="stylesheet" href="{}">"#, attribute(href)))
-            .chain(
-                preloads
-                    .iter()
-                    .filter(|href| !scripts.contains(href))
-                    .map(|href| format!(r#"<link rel="modulepreload" href="{}">"#, attribute(href))),
-            )
-            .chain(
-                scripts
-                    .iter()
-                    .map(|src| format!(r#"<script type="module" src="{}"></script>"#, attribute(src))),
-            )
+            .map(|file| {
+                let href = attribute(&self.asset(file));
+                let extra = extra_attributes(loaded.integrity.get(file).map(String::as_str), nonce);
+                format!(r#"<link rel="stylesheet" href="{href}"{extra}>"#)
+            })
+            .chain(preloads.iter().filter(|file| !scripts.contains(file)).map(|file| {
+                let href = attribute(&self.asset(file));
+                let extra = extra_attributes(loaded.integrity.get(file).map(String::as_str), nonce);
+                format!(r#"<link rel="modulepreload" href="{href}"{extra}>"#)
+            }))
+            .chain(scripts.iter().map(|file| {
+                let src = attribute(&self.asset(file));
+                let extra = extra_attributes(loaded.integrity.get(file).map(String::as_str), nonce);
+                format!(r#"<script type="module" src="{src}"{extra}></script>"#)
+            }))
             .collect::<Vec<_>>()
             .join("\n")
-    }
-
-    fn collect(
-        &self,
-        manifest: &Manifest,
-        key: &str,
-        visited: &mut Vec<String>,
-        stylesheets: &mut Vec<String>,
-        preloads: &mut Vec<String>,
-    ) {
-        if visited.iter().any(|seen| seen == key) {
-            return;
-        }
-
-        visited.push(key.to_owned());
-
-        let Some(chunk) = manifest.get(key) else { return };
-
-        for import in &chunk.imports {
-            if let Some(imported) = manifest.get(import) {
-                push_unique(preloads, self.asset(&imported.file));
-            }
-
-            self.collect(manifest, import, visited, stylesheets, preloads);
-        }
-
-        // Emit imported styles first at every depth so the chunk's own styles win the cascade...
-        for css in &chunk.css {
-            push_unique(stylesheets, self.asset(css));
-        }
     }
 
     fn asset(&self, file: &str) -> String {
@@ -301,9 +302,16 @@ window.__vite_plugin_react_preamble_installed__ = true
         }
 
         let bytes = std::fs::read(&path)?;
+        let manifest: Manifest = serde_json::from_slice(&bytes)?;
+        let integrity: HashMap<String, String> = manifest
+            .values()
+            .filter(|chunk| !chunk.integrity.is_empty())
+            .map(|chunk| (chunk.file.clone(), chunk.integrity.clone()))
+            .collect();
         let loaded = Loaded {
             modified,
-            manifest: Arc::new(serde_json::from_slice(&bytes)?),
+            manifest: Arc::new(manifest),
+            integrity: Arc::new(integrity),
             hash: format!("{:016x}", fnv1a(&bytes)),
         };
 
@@ -330,6 +338,50 @@ enum ManifestError {
     /// It isn't a Vite manifest.
     #[error("it isn't a valid manifest: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+fn collect(
+    manifest: &Manifest,
+    key: &str,
+    visited: &mut Vec<String>,
+    stylesheets: &mut Vec<String>,
+    preloads: &mut Vec<String>,
+) {
+    if visited.iter().any(|seen| seen == key) {
+        return;
+    }
+
+    visited.push(key.to_owned());
+
+    let Some(chunk) = manifest.get(key) else { return };
+
+    for import in &chunk.imports {
+        if let Some(imported) = manifest.get(import) {
+            push_unique(preloads, imported.file.clone());
+        }
+
+        collect(manifest, import, visited, stylesheets, preloads);
+    }
+
+    // Emit imported styles first at every depth so the chunk's own styles win the cascade...
+    for css in &chunk.css {
+        push_unique(stylesheets, css.clone());
+    }
+}
+
+fn extra_attributes(integrity: Option<&str>, nonce: Option<&str>) -> String {
+    let mut extra = String::new();
+    if let Some(integrity) = integrity.filter(|value| !value.is_empty()) {
+        extra.push_str(r#" integrity=""#);
+        extra.push_str(&attribute(integrity));
+        extra.push('"');
+    }
+    if let Some(nonce) = nonce.filter(|value| !value.is_empty()) {
+        extra.push_str(r#" nonce=""#);
+        extra.push_str(&attribute(nonce));
+        extra.push('"');
+    }
+    extra
 }
 
 fn is_css(path: &str) -> bool {
@@ -523,5 +575,83 @@ mod tests {
         assert!(!tags.contains("<script>alert"), "{tags}");
         assert!(tags.contains("x&quot;&gt;&lt;/script&gt;"), "{tags}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn integrity_and_csp_nonce_are_included_on_built_tags() {
+        let dir = public_dir("sri-and-nonce");
+        std::fs::write(
+            dir.join("build/.vite/manifest.json"),
+            r#"{
+                "resources/js/app.tsx": {
+                    "file": "assets/app.js",
+                    "css": ["assets/app.css"],
+                    "imports": ["_vendor.js"],
+                    "integrity": "sha384-appjs"
+                },
+                "_vendor.js": {
+                    "file": "assets/vendor.js",
+                    "integrity": "sha384-vendorjs"
+                },
+                "resources/css/app.css": {
+                    "file": "assets/app.css",
+                    "integrity": "sha384-appcss"
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let vite = Vite::with_public_dir(&dir).csp_nonce("nonce-123");
+
+        assert_eq!(
+            tags(&vite),
+            [
+                r#"<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-appcss" nonce="nonce-123">"#,
+                r#"<link rel="modulepreload" href="/build/assets/vendor.js" integrity="sha384-vendorjs" nonce="nonce-123">"#,
+                r#"<script type="module" src="/build/assets/app.js" integrity="sha384-appjs" nonce="nonce-123"></script>"#,
+            ]
+            .join("\n"),
+        );
+
+        let without_nonce = Vite::with_public_dir(&dir).csp_nonce("");
+        assert_eq!(
+            tags(&without_nonce),
+            [
+                r#"<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-appcss">"#,
+                r#"<link rel="modulepreload" href="/build/assets/vendor.js" integrity="sha384-vendorjs">"#,
+                r#"<script type="module" src="/build/assets/app.js" integrity="sha384-appjs"></script>"#,
+            ]
+            .join("\n"),
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn csp_nonce_is_escaped_and_applies_to_dev_server_tags_and_react_refresh() {
+        let dir = std::env::temp_dir().join(format!("vite-hot-nonce-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hot"), "http://localhost:5173").unwrap();
+
+        let vite = Vite::with_public_dir(&dir).csp_nonce(r#"abc"123"#);
+        let tags = vite.tags(["resources/css/app.css", "resources/js/app.tsx"]);
+        let refresh = vite.react_refresh();
+
+        assert_eq!(
+            tags,
+            [
+                r#"<script type="module" src="http://localhost:5173/@vite/client" nonce="abc&quot;123"></script>"#,
+                r#"<link rel="stylesheet" href="http://localhost:5173/resources/css/app.css" nonce="abc&quot;123">"#,
+                r#"<script type="module" src="http://localhost:5173/resources/js/app.tsx" nonce="abc&quot;123"></script>"#,
+            ]
+            .join("\n"),
+        );
+        assert!(
+            refresh.starts_with(r#"<script type="module" nonce="abc&quot;123">"#),
+            "{refresh}"
+        );
+        assert!(!tags.contains("integrity="), "{tags}");
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
