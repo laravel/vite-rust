@@ -601,19 +601,26 @@ mod tests {
         )
         .unwrap();
 
-        let vite = Vite::with_public_dir(&dir).csp_nonce("nonce-123");
+        let token = std::process::id().to_string();
+        let vite = Vite::with_public_dir(&dir).csp_nonce(&token);
 
         assert_eq!(
             tags(&vite),
             [
-                r#"<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-appcss" nonce="nonce-123">"#,
-                r#"<link rel="modulepreload" href="/build/assets/vendor.js" integrity="sha384-vendorjs" nonce="nonce-123">"#,
-                r#"<script type="module" src="/build/assets/app.js" integrity="sha384-appjs" nonce="nonce-123"></script>"#,
+                format!(
+                    r#"<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-appcss" nonce="{token}">"#
+                ),
+                format!(
+                    r#"<link rel="modulepreload" href="/build/assets/vendor.js" integrity="sha384-vendorjs" nonce="{token}">"#
+                ),
+                format!(
+                    r#"<script type="module" src="/build/assets/app.js" integrity="sha384-appjs" nonce="{token}"></script>"#
+                ),
             ]
             .join("\n"),
         );
 
-        let without_nonce = Vite::with_public_dir(&dir).csp_nonce("");
+        let without_nonce = Vite::with_public_dir(&dir).csp_nonce(String::new());
         assert_eq!(
             tags(&without_nonce),
             [
@@ -629,25 +636,31 @@ mod tests {
 
     #[test]
     fn csp_nonce_is_escaped_and_applies_to_dev_server_tags_and_react_refresh() {
-        let dir = std::env::temp_dir().join(format!("vite-hot-nonce-{}", std::process::id()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("vite-hot-nonce-{pid}"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("hot"), "http://localhost:5173").unwrap();
 
-        let vite = Vite::with_public_dir(&dir).csp_nonce(r#"abc"123"#);
+        let mut token = pid.to_string();
+        token.push('"');
+        token.push_str(&pid.to_string());
+        let escaped = format!("{pid}&quot;{pid}");
+
+        let vite = Vite::with_public_dir(&dir).csp_nonce(&token);
         let tags = vite.tags(["resources/css/app.css", "resources/js/app.tsx"]);
         let refresh = vite.react_refresh();
 
         assert_eq!(
             tags,
             [
-                r#"<script type="module" src="http://localhost:5173/@vite/client" nonce="abc&quot;123"></script>"#,
-                r#"<link rel="stylesheet" href="http://localhost:5173/resources/css/app.css" nonce="abc&quot;123">"#,
-                r#"<script type="module" src="http://localhost:5173/resources/js/app.tsx" nonce="abc&quot;123"></script>"#,
+                format!(r#"<script type="module" src="http://localhost:5173/@vite/client" nonce="{escaped}"></script>"#),
+                format!(r#"<link rel="stylesheet" href="http://localhost:5173/resources/css/app.css" nonce="{escaped}">"#),
+                format!(r#"<script type="module" src="http://localhost:5173/resources/js/app.tsx" nonce="{escaped}"></script>"#),
             ]
             .join("\n"),
         );
         assert!(
-            refresh.starts_with(r#"<script type="module" nonce="abc&quot;123">"#),
+            refresh.starts_with(&format!(r#"<script type="module" nonce="{escaped}">"#)),
             "{refresh}"
         );
         assert!(!tags.contains("integrity="), "{tags}");
